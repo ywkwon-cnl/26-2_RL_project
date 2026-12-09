@@ -1,5 +1,5 @@
 # Deadline-Aware Energy-Efficient Uplink Power Control with Delayed CSI using Deep Reinforcement Learning
-25_2_RL_project: 지연된 CSI 환경에서 패킷 마감시간을 고려한 강화학습 기반 UE 상향링크 전력 제어
+26-2_RL_project: 지연된 CSI 환경에서 패킷 마감시간을 고려한 강화학습 기반 UE 상향링크 전력 제어
 
 UE가 지연된 채널 정보(CSI)만으로 패킷 마감시간을 지키면서(손실률 ≤ 1%) 평균 소비전력을 최소화하는 전송 정책(전송 여부, 전송 패킷 수, 전력 마진)을 학습한다.
 DQN, Double DQN, Lagrangian DQN, A2C, PPO를 PyTorch로 직접 구현해 같은 학습량(1M 슬롯)에서 비교했으며, 메인 알고리즘은 PPO이다.
