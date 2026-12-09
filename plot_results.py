@@ -14,17 +14,16 @@ import numpy as np
 from matplotlib.lines import Line2D
 from scipy import stats
 
-from config import SysConfig, TrainConfig, LOSS_TARGET, LAM_MAIN
+from config import SysConfig, TrainConfig, LOSS_TARGET, LAM_MAIN, MAIN_ALGO, SENS_GRID
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RES, FIG = f"{ROOT}/results", f"{ROOT}/figures"
+SMOOTH_WIN = 10                      # learning-curve moving average, in log points (5k slots each)
 
 ALGO_LABEL = {"dqn": "DQN", "ddqn": "Double DQN", "lagdqn": "Lagrangian DQN", "a2c": "A2C", "ppo": "PPO"}
-ALGO_COLOR = {"dqn": "#1f77b4", "ddqn": "#d62728", "lagdqn": "#2ca02c", "a2c": "#ff7f0e", "ppo": "#9467bd"}
+ALGO_COLOR = {"dqn": "#1f77b4", "ddqn": "#9467bd", "lagdqn": "#2ca02c", "a2c": "#ff7f0e", "ppo": "#d62728"}
 ALGO_MARK = {"dqn": "o", "ddqn": "s", "lagdqn": "D", "a2c": "^", "ppo": "v"}
-PPO_LONG = dict(algo="ppo", tag="_1M")
-PPO_LONG_LABEL = "PPO (1M steps)"
-OBS_LABEL = {"base": "Base state", "hist": "+ CSI history (k = 4)", "ack": "+ ACK/NACK feedback"}
+OBS_LABEL = {"base": "Base state", "hist": "+ CSI history", "ack": "+ ACK/NACK feedback"}
 OBS_COLOR = {"base": "#d62728", "hist": "#1f77b4", "ack": "#2ca02c"}
 OBS_MARK = {"base": "s", "hist": "o", "ack": "D"}
 BL_STYLE = {"FullPower": dict(color="#7f7f7f", ls="--", marker="x", label="Full power"),
@@ -105,6 +104,12 @@ def bl_handles():
     return [Line2D([], [], color=st["color"], ls=st["ls"], lw=1.5, label=st["label"]) for st in BL_STYLE.values()]
 
 
+def moving_avg(y, win=SMOOTH_WIN):
+    y = np.asarray(y, float)
+    k = np.ones(win)
+    return np.convolve(y, k, "same") / np.convolve(np.ones_like(y), k, "same")
+
+
 def fig_learning_curves(runs, bl, lam, d):
     algos = [a for a in ALGO_LABEL if select(runs, algo=a, delay=d, obs_mode="base", lam=lam)]
     if not algos:
@@ -114,10 +119,10 @@ def fig_learning_curves(runs, bl, lam, d):
         rs = select(runs, algo=a, delay=d, obs_mode="base", lam=lam)
         step = np.array(rs[0]["curve"]["step"]) / 1e3
         for ax, key, scale in ((axs[0], "power_mw", 1), (axs[1], "loss_rate", 100)):
-            y = np.array([r["curve"][key] for r in rs]) * scale
+            y = np.array([moving_avg(r["curve"][key]) for r in rs]) * scale
             mu = y.mean(0)
             hw = stats.t.ppf(0.975, len(rs) - 1) * y.std(0, ddof=1) / np.sqrt(len(rs)) if len(rs) > 1 else 0
-            ax.plot(step, mu, color=ALGO_COLOR[a], lw=2.2 if a == "ddqn" else 1.6)
+            ax.plot(step, mu, color=ALGO_COLOR[a], lw=2.2 if a == MAIN_ALGO else 1.6)
             ax.fill_between(step, np.maximum(mu - hw, 0), mu + hw, color=ALGO_COLOR[a], alpha=0.15, lw=0)
     if bl:
         for name, st in BL_STYLE.items():
@@ -128,7 +133,7 @@ def fig_learning_curves(runs, bl, lam, d):
     axs[1].set(xlabel=STEP_LABEL, ylabel=LOSS_LABEL, ylim=(0, 4))
     caption(axs[0], "(a) Power consumption", y=-0.2)
     caption(axs[1], "(b) Packet loss rate", y=-0.2)
-    handles = [Line2D([], [], color=ALGO_COLOR[a], lw=2.2 if a == "ddqn" else 1.6,
+    handles = [Line2D([], [], color=ALGO_COLOR[a], lw=2.2 if a == MAIN_ALGO else 1.6,
                       label=f"{ALGO_LABEL[a]} (n = {len(select(runs, algo=a, delay=d, obs_mode='base', lam=lam))})")
                for a in algos]
     handles += (bl_handles() if bl else []) + [Line2D([], [], color="k", ls="--", lw=1.3, label=LIMIT_LABEL)]
@@ -138,12 +143,11 @@ def fig_learning_curves(runs, bl, lam, d):
 
 
 def fig_algo_compare(runs, bl, lam, delays=(0, 2)):
-    fig, axs = plt.subplots(2, len(delays), figsize=(14, 8.5), squeeze=False)
+    fig, axs = plt.subplots(2, len(delays), figsize=(13, 8.5), squeeze=False)
     rows = []
     for j, d in enumerate(delays):
         names, colors, hatches, stats_ = [], [], [], []
         entries = [(ALGO_LABEL[a], ALGO_COLOR[a], "", dict(algo=a)) for a in ALGO_LABEL]
-        entries.append((PPO_LONG_LABEL, ALGO_COLOR["ppo"], "xx", PPO_LONG))
         for label, color, hatch, sel in entries:
             rs = select(runs, delay=d, obs_mode="base", lam=lam, **sel)
             if not rs:
@@ -297,13 +301,13 @@ def fig_lambda(runs, bl, algo, d=2):
         rows.append((lam, len(rs), *ci95(pt), *ci95(100 * lt)))
     means = np.array(means)
     ax.plot(means[:, 0], means[:, 1], "-s", color=ALGO_COLOR[algo], ms=8, mfc="white", mew=1.6,
-            label=rf"{ALGO_LABEL[algo]}, varying $\lambda$ (light dots: seeds)")
+            label=rf"{ALGO_LABEL[algo]}, varying $\lambda$")
     if bl:
         g = [r for r in bl["myopic_grid"] if r["delay"] == d]
         u = bl["myopic_best"][str(d)]["u"]
         g = sorted([r for r in g if r["u"] == u], key=lambda r: r["loss_rate"])
         ax.plot([100 * r["loss_rate"] for r in g], [r["power_mw"] for r in g], color="k", ls=":", marker="*",
-                ms=11, label=rf"Myopic, varying $\epsilon$ ($u$ = {u})")
+                ms=11, label=rf"Myopic, varying $\epsilon_\mathrm{{M}}$ ($u$ = {u})")
     ax.axvline(100 * LOSS_TARGET, color="k", ls="--", lw=1.3, label=LIMIT_LABEL)
     ax.set(xlabel=LOSS_LABEL, ylabel=POWER_LABEL, xscale="log")
     ax.legend(loc="lower left")
@@ -426,38 +430,64 @@ def fig_lagrangian(runs, lam):
     save(fig, "fig8_lagrangian_dqn")
 
 
-def fig_ppo_long(runs, bl, lam, d=2):
-    long = select(runs, delay=d, obs_mode="base", lam=lam, **PPO_LONG)
-    if not long:
-        return
-    fig, axs = plt.subplots(1, 2, figsize=(13, 5.0))
-    curves = ((PPO_LONG_LABEL, ALGO_COLOR["ppo"], 2.2, long),
-              (f"{ALGO_LABEL['ddqn']} (200k steps)", ALGO_COLOR["ddqn"], 1.6,
-               select(runs, algo="ddqn", delay=d, obs_mode="base", lam=lam)))
-    for label, color, lw, rs in curves:
-        step = np.array(rs[0]["curve"]["step"]) / 1e3
-        for ax, key, sc in ((axs[0], "power_mw", 1), (axs[1], "loss_rate", 100)):
-            y = np.array([r["curve"][key] for r in rs]) * sc
-            mu = y.mean(0)
-            hw = stats.t.ppf(0.975, len(rs) - 1) * y.std(0, ddof=1) / np.sqrt(len(rs)) if len(rs) > 1 else 0
-            ax.plot(step, mu, color=color, lw=lw)
-            ax.fill_between(step, np.maximum(mu - hw, 0), mu + hw, color=color, alpha=0.15, lw=0)
+SENS_LABEL = {"lr_pg": "Learning rate", "ppo_clip": r"Clipping range $\epsilon_\mathrm{CLIP}$", "ent_coef": "Entropy coef.",
+              "ppo_n_steps": "Rollout length", "gamma": r"Discount $\gamma$"}
+
+
+def fig_sensitivity(runs, bl, algo, lam, d=2):
+    ref = select(runs, algo=algo, delay=d, obs_mode="base", lam=lam)
+    if not ref:
+        return []
+    tc = TrainConfig()
+    rows, groups = [], []
+    for key, vals in SENS_GRID.items():
+        cells = []
+        for v in (vals[0], getattr(tc, key), vals[1]):
+            rs = ref if v == getattr(tc, key) else select(runs, algo=algo, delay=d, obs_mode="base", lam=lam,
+                                                            tag=f"_{key}{v:g}")
+            cells.append((v, rs))
+        if all(rs for _, rs in cells):
+            groups.append((key, cells))
+    if not groups:
+        return []
+    fig, axs = plt.subplots(1, 2, figsize=(14, 5.2))
+    styles = (("Lower value", "#1f77b4", "v"), ("Default", "k", "o"), ("Higher value", ALGO_COLOR["ppo"], "^"))
+    for i, (key, cells) in enumerate(groups):
+        p_ref, l_ref = np.array([run_score(r) for r in cells[1][1]]).T
+        for j, ((v, rs), (_, c, mk)) in enumerate(zip(cells, styles)):
+            pw, ls = np.array([run_score(r) for r in rs]).T
+            for ax, x in ((axs[0], pw), (axs[1], 100 * ls)):
+                m, h = ci95(x)
+                ax.errorbar(i + (j - 1) * 0.22, m, yerr=[[min(h, m)], [h]], marker=mk, ms=8, mfc="white" if j == 1 else c,
+                            mec=c, mew=1.5, color=c, capsize=4, ls="none")
+            if j != 1:
+                rows.append(dict(param=key, value=v, n=len(rs), power=ci95(pw), loss=ci95(100 * ls),
+                                 p_power=float(stats.ttest_ind(pw, p_ref, equal_var=False).pvalue),
+                                 p_loss=float(stats.ttest_ind(ls, l_ref, equal_var=False).pvalue)))
+    fmt = lambda k, v: f"{v:.0e}".replace("e-0", "e-") if k == "lr_pg" else f"{v:g}"
+    ticks = [f"{SENS_LABEL[k]}\n({' / '.join(fmt(k, v) for v, _ in cells)})" for k, cells in groups]
+    for ax in axs:
+        ax.set_xticks(range(len(groups)), ticks, fontsize=11)
+        ax.grid(axis="x", visible=False)
+        ax.set_xlim(-0.5, len(groups) - 0.5)
     if bl:
         st = BL_STYLE["Myopic"]
         axs[0].axhline(bl_metric(bl, "Myopic", d, "power_mw"), color=st["color"], ls=st["ls"], lw=1.5)
         axs[1].axhline(100 * bl_metric(bl, "Myopic", d, "loss_rate"), color=st["color"], ls=st["ls"], lw=1.5)
     limit_line(axs[1])
-    axs[0].set(xlabel=STEP_LABEL, ylabel=POWER_LABEL)
-    axs[1].set(xlabel=STEP_LABEL, ylabel=LOSS_LABEL, ylim=(0, 4))
-    caption(axs[0], f"(a) Power consumption, $d$ = {d}", y=-0.2)
-    caption(axs[1], f"(b) Packet loss rate, $d$ = {d}", y=-0.2)
-    handles = [Line2D([], [], color=c, lw=lw, label=f"{lb} (n = {len(rs)})") for lb, c, lw, rs in curves]
+    axs[0].set_ylabel(POWER_LABEL)
+    axs[1].set(ylabel=LOSS_LABEL, ylim=(0, None))
+    caption(axs[0], "(a) Power consumption", y=-0.22)
+    caption(axs[1], "(b) Packet loss rate", y=-0.22)
+    handles = [Line2D([], [], color=c, marker=mk, ls="none", ms=8, mfc="white" if lb == "Default" else c, mec=c,
+                      mew=1.5, label=f"{lb} ({'n = 5' if lb == 'Default' else 'n = 3'})") for lb, c, mk in styles]
     if bl:
         handles.append(Line2D([], [], color="k", ls=":", lw=1.5, label=BL_STYLE["Myopic"]["label"]))
     handles.append(Line2D([], [], color="k", ls="--", lw=1.3, label=LIMIT_LABEL))
-    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4)
+    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=5)
     fig.tight_layout(w_pad=2.0)
-    save(fig, f"fig9_ppo_training_length_d{d}")
+    save(fig, f"fig9_{algo}_sensitivity_d{d}")
+    return rows
 
 
 def seed_metrics(rs):
@@ -477,9 +507,8 @@ def significance(runs, bl, best, lam):
                              mean_b=xb[k].mean(), p=float(stats.ttest_ind(xa[k], xb[k], equal_var=False).pvalue)))
 
     policies = {ALGO_LABEL[a]: dict(algo=a) for a in ALGO_LABEL}
-    policies[PPO_LONG_LABEL] = PPO_LONG
-    pairs = (("DQN", "Double DQN"), ("Double DQN", "Lagrangian DQN"), ("Double DQN", "PPO"), ("A2C", "PPO"),
-             ("PPO", PPO_LONG_LABEL), ("Double DQN", PPO_LONG_LABEL))
+    pairs = (("DQN", "Double DQN"), ("Double DQN", "Lagrangian DQN"), ("DQN", "PPO"), ("Double DQN", "PPO"),
+             ("A2C", "PPO"))
     for d in (0, 2):
         sel = {k: select(runs, delay=d, obs_mode="base", lam=lam, **v) for k, v in policies.items()}
         if bl:
@@ -512,7 +541,7 @@ def significance(runs, bl, best, lam):
     return rows
 
 
-def write_summary(rows_main, rows_delay, rows_lam, rows_sig, lam):
+def write_summary(rows_main, rows_delay, rows_lam, rows_sig, lam, rows_sens=None):
     L = ["# Results summary", "", "Mean ± 95% CI over training seeds; each run is evaluated on "
          "5 test seeds × 20,000 slots.", ""]
     if rows_main:
@@ -531,6 +560,13 @@ def write_summary(rows_main, rows_delay, rows_lam, rows_sig, lam):
         for lam_, n, pm, ph, lm, lh in rows_lam:
             L.append(f"| {lam_:g} | {n} | {pm:.1f} ± {ph:.1f} | {lm:.2f} ± {lh:.2f} |")
         L.append("")
+    if rows_sens:
+        L += ["## Hyperparameter sensitivity (d = 2, test; one parameter changed at a time)", "",
+              "| Parameter | Value | n | Power (mW) | Loss (%) | p (power) | p (loss) |", "|---|---|---|---|---|---|---|"]
+        for s in rows_sens:
+            L.append(f"| {s['param']} | {s['value']:g} | {s['n']} | {s['power'][0]:.1f} ± {s['power'][1]:.1f} | "
+                     f"{s['loss'][0]:.2f} ± {s['loss'][1]:.2f} | {s['p_power']:.3f} | {s['p_loss']:.3f} |")
+        L.append("")
     if rows_sig:
         L += ["## Significance tests (test split)", "",
               "Welch t-test between two sets of training seeds; one-sample t-test against the deterministic "
@@ -545,7 +581,7 @@ def write_summary(rows_main, rows_delay, rows_lam, rows_sig, lam):
     print("\n".join(L))
 
 
-def main(lam=None, best="ddqn"):
+def main(lam=None, best=MAIN_ALGO):
     lam = lam or LAM_MAIN
     style()
     runs = load_runs()
@@ -560,14 +596,14 @@ def main(lam=None, best="ddqn"):
     for d in (0, 2):
         fig_policy_map(best, lam, d)
     fig_lagrangian(runs, lam)
-    fig_ppo_long(runs, bl, lam)
-    write_summary(rows_main, rows_delay, rows_lam, significance(runs, bl, best, lam), lam)
+    rows_sens = fig_sensitivity(runs, bl, best, lam)
+    write_summary(rows_main, rows_delay, rows_lam, significance(runs, bl, best, lam), lam, rows_sens)
 
 
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--best", default="ddqn")
+    ap.add_argument("--best", default=MAIN_ALGO)
     ap.add_argument("--lam", type=float, default=None)
     a = ap.parse_args()
     main(a.lam, a.best)

@@ -55,7 +55,7 @@ class SysConfig:
 
 @dataclass
 class TrainConfig:
-    total_steps: int = 200_000
+    total_steps: int = 1_000_000
     gamma: float = 0.97
     lam_loss: float = 10.0               # weight per lost packet (initial value for lagdqn)
     hidden: tuple = (128, 128)
@@ -99,4 +99,7 @@ VAL_SLOTS = 10_000
 EVAL_WARMUP = 500
 LOSS_TARGET = 0.01
 LAM_MAIN = 10.0
-PPO_LONG_STEPS = 1_000_000
+MAIN_ALGO = "ppo"
+SENS_SEEDS = [0, 1, 2]
+SENS_GRID = {"lr_pg": (1e-4, 1e-3), "ppo_clip": (0.1, 0.3), "ent_coef": (0.0, 0.05),
+             "ppo_n_steps": (64, 1024), "gamma": (0.9, 0.99)}

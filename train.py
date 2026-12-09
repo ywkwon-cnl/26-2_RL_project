@@ -11,7 +11,7 @@ import time
 import torch
 
 from agents import ALGOS, OFF_POLICY, build_agent, save_agent
-from config import SysConfig, TrainConfig, VAL_SEEDS, TEST_SEEDS, VAL_SLOTS
+from config import SysConfig, TrainConfig, VAL_SEEDS, TEST_SEEDS, VAL_SLOTS, MAIN_ALGO
 from env import UplinkPCEnv, VecEnv, make_env, OBS_MODES
 from evaluate import rollout, summarize, agent_policy
 
@@ -153,7 +153,7 @@ def run(algo, delay, obs_mode, lam, seed, steps=None, out_dir=".", verbose=False
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--algo", choices=ALGOS, default="ddqn")
+    ap.add_argument("--algo", choices=ALGOS, default=MAIN_ALGO)
     ap.add_argument("--delay", type=int, default=2)
     ap.add_argument("--obs", choices=OBS_MODES, default="base")
     ap.add_argument("--lam", type=float, default=TrainConfig.lam_loss)

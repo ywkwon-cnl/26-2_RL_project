@@ -4,10 +4,10 @@ Experiment driver (multiprocessing, resumable: finished runs are skipped).
   python run_experiments.py --exp all                # everything below, in order
   python run_experiments.py --exp baseline           # tune Myopic (eps, u) on VAL, eval baselines on TEST
   python run_experiments.py --exp main               # E1/E2: 5 algorithms x d in {0, 2} x 5 seeds
-  python run_experiments.py --exp ppo_long           # E1/E2: PPO with 1M steps x d in {0, 2} x 5 seeds
-  python run_experiments.py --exp delay  --algo ddqn # E3: d in {1, 2, 3} x obs in {base, hist, ack} x 5 seeds
-  python run_experiments.py --exp lambda --algo ddqn # E4: lambda sweep x 5 seeds (lambda=10 reuses main)
+  python run_experiments.py --exp delay              # E3: d in {1, 2, 3} x obs in {base, hist, ack} x 5 seeds
+  python run_experiments.py --exp lambda             # E4: lambda sweep x 5 seeds (lambda=10 reuses main)
   python run_experiments.py --exp general            # E5: load / distance mismatch (no retraining)
+  python run_experiments.py --exp sensitivity        # E6: PPO hyperparameters (one at a time) x 3 seeds, d = 2
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ import torch
 from agents import ALGOS, load_agent
 from baselines import FullPower, Myopic, MYOPIC_GRID
 from config import (SysConfig, TrainConfig, TRAIN_SEEDS, VAL_SEEDS, TEST_SEEDS, VAL_SLOTS, LOSS_TARGET, LAM_MAIN,
-                    PPO_LONG_STEPS)
+                    MAIN_ALGO, SENS_SEEDS, SENS_GRID)
 from env import UplinkPCEnv
 from evaluate import rollout, summarize, baseline_policy, agent_policy
 from train import run
@@ -35,11 +35,15 @@ def run_name(algo, d, obs, lam, seed, tag=""):
 
 
 def _train_job(job):
-    algo, d, obs, lam, seed, steps, tag = job
+    algo, d, obs, lam, seed, steps, tag, *over = job
     if os.path.exists(f"{ROOT}/results/{run_name(algo, d, obs, lam, seed, tag)}.json"):
         return job, "skip"
-    run(algo, d, obs, lam, seed, steps=steps, out_dir=ROOT, tag=tag)
+    run(algo, d, obs, lam, seed, steps=steps, out_dir=ROOT, tag=tag, **(over[0] if over else {}))
     return job, "done"
+
+
+def sens_tag(key, val):
+    return f"_{key}{val:g}"
 
 
 def train_many(jobs, workers):
@@ -136,8 +140,8 @@ def exp_general(workers, d=2):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exp", required=True, choices=["all", "baseline", "main", "ppo_long", "delay", "lambda", "general"])
-    ap.add_argument("--algo", default="ddqn", choices=ALGOS)
+    ap.add_argument("--exp", required=True, choices=["all", "baseline", "main", "delay", "lambda", "general", "sensitivity"])
+    ap.add_argument("--algo", default=MAIN_ALGO, choices=ALGOS)
     ap.add_argument("--steps", type=int, default=TrainConfig.total_steps)
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--seeds", type=int, nargs="+", default=None)
@@ -146,16 +150,13 @@ def main():
     os.makedirs(f"{ROOT}/models", exist_ok=True)
 
     seeds = args.seeds or TRAIN_SEEDS
-    exps = ["baseline", "main", "ppo_long", "delay", "lambda", "general"] if args.exp == "all" else [args.exp]
+    exps = ["baseline", "main", "delay", "lambda", "general", "sensitivity"] if args.exp == "all" else [args.exp]
     for exp in exps:
         print(f"== {exp} ==", flush=True)
         if exp == "baseline":
             exp_baseline(args.workers)
         elif exp == "main":
             train_many([(a, d, "base", LAM_MAIN, s, args.steps, "") for d in (0, 2) for s in seeds for a in ALGOS],
-                       args.workers)
-        elif exp == "ppo_long":
-            train_many([("ppo", d, "base", LAM_MAIN, s, PPO_LONG_STEPS, "_1M") for d in (0, 2) for s in seeds],
                        args.workers)
         elif exp == "delay":
             train_many([(args.algo, d, o, LAM_MAIN, s, args.steps, "")
@@ -165,6 +166,9 @@ def main():
                         for s in seeds for lam in (1.0, 3.0, 10.0, 30.0, 100.0)], args.workers)
         elif exp == "general":
             exp_general(args.workers)
+        elif exp == "sensitivity":
+            train_many([(args.algo, 2, "base", LAM_MAIN, s, args.steps, sens_tag(k, v), {k: v})
+                        for s in SENS_SEEDS for k, vals in SENS_GRID.items() for v in vals], args.workers)
 
 if __name__ == "__main__":
     main()
